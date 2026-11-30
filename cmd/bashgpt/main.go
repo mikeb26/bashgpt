@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/openai/openai-go/v3/option"
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/model/openaimodel"
 	"google.golang.org/genai"
@@ -331,12 +332,8 @@ func shMain(args []string) error {
 		return err
 	}
 	ctx := context.Background()
-	llm, err := openaimodel.NewModel(ctx, "gpt-6-luna", &openaimodel.ClientConfig{
-		API:    openaimodel.APIChatCompletions,
-		APIKey: key,
-		// Bind the saved API key to its OpenAI endpoint regardless of OPENAI_BASE_URL.
-		BaseURL: "https://api.openai.com/v1",
-	})
+	// Bind the saved API key to its OpenAI endpoint regardless of OPENAI_BASE_URL.
+	llm, err := newCommandModel(ctx, key, "https://api.openai.com/v1")
 	if err != nil {
 		return err
 	}
@@ -348,10 +345,27 @@ func shMain(args []string) error {
 	return err
 }
 
+func newCommandModel(ctx context.Context, key, baseURL string) (model.LLM, error) {
+	return openaimodel.NewModel(ctx, "gpt-6-luna", &openaimodel.ClientConfig{
+		API:     openaimodel.APIResponses,
+		APIKey:  key,
+		BaseURL: baseURL,
+		// These Responses fields have no equivalent in GenerateContentConfig.
+		Options: []option.RequestOption{
+			option.WithJSONSet("text.verbosity", "low"),
+			option.WithJSONSet("store", false),
+		},
+	})
+}
+
 func generateCommand(ctx context.Context, llm model.LLM, prompt string) (string, error) {
 	req := &model.LLMRequest{
 		Config: &genai.GenerateContentConfig{
 			SystemInstruction: genai.NewContentFromText(SystemMsg, "system"),
+			ServiceTier:       genai.ServiceTierPriority, // OpenAI Fast mode
+			ThinkingConfig: &genai.ThinkingConfig{
+				ThinkingBudget: genai.Ptr[int32](0), // Maps to reasoning.effort=none.
+			},
 		},
 		Contents: genai.Text(prompt),
 	}
@@ -370,6 +384,9 @@ func generateCommand(ctx context.Context, llm model.LLM, prompt string) (string,
 	}
 	if response.ErrorCode != "" {
 		return "", fmt.Errorf("model returned %s: %s", response.ErrorCode, response.ErrorMessage)
+	}
+	if response.FinishReason != genai.FinishReasonStop {
+		return "", fmt.Errorf("model returned an incomplete shell command (%s)", response.FinishReason)
 	}
 	var text strings.Builder
 	if response.Content != nil {

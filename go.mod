@@ -3,6 +3,7 @@ module github.com/mikeb26/bashgpt
 go 1.27.4
 
 require (
+	github.com/openai/openai-go/v3 v3.91.1
 	google.golang.org/adk/v2 v2.8.0
 	google.golang.org/genai v1.79.1
 )
@@ -24,7 +25,6 @@ require (
 	github.com/googleapis/enterprise-certificate-proxy v0.3.24 // indirect
 	github.com/googleapis/gax-go/v2 v2.27.0 // indirect
 	github.com/gorilla/websocket v1.5.3 // indirect
-	github.com/openai/openai-go/v3 v3.91.1 // indirect
 	github.com/tidwall/gjson v1.19.0 // indirect
 	github.com/tidwall/match v1.2.0 // indirect
 	github.com/tidwall/pretty v1.2.1 // indirect
