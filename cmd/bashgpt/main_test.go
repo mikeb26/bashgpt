@@ -6,16 +6,52 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 )
 
+func TestSystemMessage(t *testing.T) {
+	const osRelease = "NAME=\"Example Linux\"\nVERSION_ID=42"
+	const uname = "Linux test-host 6.1.0 #1 SMP x86_64 GNU/Linux"
+	dir := t.TempDir()
+	osReleasePath := filepath.Join(dir, "os-release")
+	if err := os.WriteFile(osReleasePath, []byte(osRelease+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n[ \"$*\" = -a ] && echo '" + uname + "'\n"
+	if err := os.WriteFile(filepath.Join(dir, "uname"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	emptyDir := t.TempDir()
+	missingOSRelease := filepath.Join(emptyDir, "os-release")
+
+	for _, tc := range []struct {
+		name, osReleasePath, binDir, wantOSRelease, wantUname string
+	}{
+		{"both available", osReleasePath, dir, osRelease, uname},
+		{"missing os-release", missingOSRelease, dir, "(unavailable)", uname},
+		{"missing uname", osReleasePath, emptyDir, osRelease, "(unavailable)"},
+		{"both missing", missingOSRelease, emptyDir, "(unavailable)", "(unavailable)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PATH", tc.binDir)
+			got := systemMessage(t.Context(), tc.osReleasePath)
+			wantSources := "\n\n/etc/os-release\n" + tc.wantOSRelease + "\n\nuname -a\n" + tc.wantUname
+			if !strings.HasPrefix(got, SystemMsgHdr+"\n\nSystem-specific context") || !strings.HasSuffix(got, wantSources) {
+				t.Errorf("got system message %q, want system-specific context containing %q", got, wantSources)
+			}
+		})
+	}
+}
+
 func TestGenerateCommand(t *testing.T) {
 	const prompt = "print the working directory"
 	wantRequest := map[string]any{
 		"model":        "gpt-6-luna",
-		"instructions": SystemMsg,
+		"instructions": systemMessage(t.Context(), "/etc/os-release"),
 		"input": []any{map[string]any{
 			"type": "message", "role": "user",
 			"content": []any{map[string]any{"type": "input_text", "text": prompt}},

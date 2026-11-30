@@ -33,13 +33,13 @@ const (
 	PromptDelim        = "--"
 )
 
-const SystemMsg = `You are bash shell autocompletion utility. Users are invoking
+const SystemMsgHdr = `You are bash shell autocompletion utility. Users are invoking
 you via a terminal by writing a query at the bash prompt and utilizing bash's
 autocomplete feature to convert their query into appropriate bash
 commands. Please write your responses in strict bash shell syntax without any
 additional information. Only respond with a single code block which encapsultes
 the user's query. When responding with a code block that includes curl or wget,
-please explicitly specify the same user agent as Google Chrome on Windows 10.`
+please explicitly specify the same user agent as Google Chrome on Windows 11.`
 
 var subCommandTab = map[string]func(args []string) error{
 	"config":  configMain,
@@ -358,10 +358,35 @@ func newCommandModel(ctx context.Context, key, baseURL string) (model.LLM, error
 	})
 }
 
+func systemMessage(ctx context.Context, osRelease string) string {
+	hostValue := func(data []byte, err error) string {
+		text := string(data)
+		if err != nil || strings.TrimSpace(text) == "" {
+			return "(unavailable)"
+		}
+		return strings.TrimRight(text, "\r\n")
+	}
+	osReleaseContent := hostValue(os.ReadFile(osRelease))
+	unameContent := hostValue(exec.CommandContext(ctx, "uname", "-a").Output())
+	return fmt.Sprintf(`%s
+
+System-specific context for the machine running BashGPT
+Use these values as host metadata when choosing commands.
+
+/etc/os-release
+%s
+
+uname -a
+%s`, SystemMsgHdr, osReleaseContent, unameContent)
+}
+
 func generateCommand(ctx context.Context, llm model.LLM, prompt string) (string, error) {
+	systemMsg := systemMessage(ctx, "/etc/os-release")
+
+	fmt.Printf("SYSTEM PROMPT IS: %v\n", systemMsg)
 	req := &model.LLMRequest{
 		Config: &genai.GenerateContentConfig{
-			SystemInstruction: genai.NewContentFromText(SystemMsg, "system"),
+			SystemInstruction: genai.NewContentFromText(systemMsg, "system"),
 			ServiceTier:       genai.ServiceTierPriority, // OpenAI Fast mode
 			ThinkingConfig: &genai.ThinkingConfig{
 				ThinkingBudget: genai.Ptr[int32](0), // Maps to reasoning.effort=none.

@@ -45,7 +45,7 @@ Before making changes:
 
 - **Entry point:** `cmd/bashgpt/main.go` implements the entire Go CLI.
 - The **LLM integration** uses `google.golang.org/adk/v2/model/openaimodel` to send `POST https://api.openai.com/v1/responses`. GPT-6 Luna uses Fast mode (`service_tier=priority`), `reasoning.effort=none`, and `text.verbosity=low`. The client sets `store=false` for each one-shot request.
-- The **prompt contract** in `SystemMsg` asks the model for strict shell syntax. `generateCommand` rejects incomplete responses and skips reasoning parts. `parseResponse` extracts commands from Markdown code fences and rejects empty output.
+- The **prompt contract** in `SystemMsgHdr` asks the model for strict shell syntax. `systemMessage` appends the local `/etc/os-release` contents and `uname -a` output as system-specific context and marks each unavailable source individually. `generateCommand` rejects incomplete responses and skips reasoning parts. `parseResponse` extracts commands from Markdown code fences and rejects empty output.
 - **Completion flow:** `cmd/bashgpt/bashgpt_autocomplete.sh` invokes `bashgpt sh`, and `argsToPromptAndCmd` recognizes `--` as the delimiter between the natural-language prompt and an accepted command to execute.
 - **Configuration:** The OpenAI key and copied completion script are stored outside the repository at `~/.config/bashgpt/`; the key file is `.openai.key` with mode `0600`.
 - **Updates:** Release metadata and binaries are retrieved from the `mikeb26/bashgpt` GitHub repository.
