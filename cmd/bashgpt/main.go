@@ -20,7 +20,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sashabaranov/go-openai"
+	"google.golang.org/adk/v2/model"
+	"google.golang.org/adk/v2/model/openaimodel"
+	"google.golang.org/genai"
 )
 
 const (
@@ -72,7 +74,7 @@ func configMain(args []string) error {
 
 	err = checkLatestAutocompleteScript()
 	if err != nil {
-		return fmt.Errorf("Could not write autocomplete script: %w", keyPath, err)
+		return fmt.Errorf("Could not write autocomplete script: %w", err)
 	}
 
 	fmt.Printf("Add the following to your .bashrc or equivalent:\n  if [ -f ~/.config/%v/%v ]; then\n      . ~/.config/%v/%v\n  fi\n",
@@ -103,7 +105,7 @@ func loadKey() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("Could not load OpenAI API key: %w", err)
 	}
-	data, err := ioutil.ReadFile(keyPath)
+	data, err := os.ReadFile(keyPath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", fmt.Errorf("Could not load OpenAI API key: "+
@@ -118,7 +120,7 @@ func loadKey() (string, error) {
 var helpText string
 
 func helpMain(args []string) error {
-	fmt.Printf(helpText)
+	fmt.Print(helpText)
 
 	return nil
 }
@@ -318,47 +320,66 @@ func execMain(cmdAndArgs []string) error {
 }
 
 func shMain(args []string) error {
-	keyText, err := loadKey()
-	if err != nil {
-		return err
-	}
-	client := openai.NewClient(keyText)
 	prompt, cmdAndArgs := argsToPromptAndCmd(args)
-
 	if len(cmdAndArgs) != 0 {
 		// execute the already returned response from the prompt
 		return execMain(cmdAndArgs)
 	}
 
-	dialogue := []openai.ChatCompletionMessage{
-		{Role: openai.ChatMessageRoleSystem, Content: SystemMsg},
-		{Role: openai.ChatMessageRoleUser, Content: prompt},
+	key, err := loadKey()
+	if err != nil {
+		return err
 	}
+	ctx := context.Background()
+	llm, err := openaimodel.NewModel(ctx, "gpt-6-luna", &openaimodel.ClientConfig{
+		API:    openaimodel.APIChatCompletions,
+		APIKey: key,
+		// Bind the saved API key to its OpenAI endpoint regardless of OPENAI_BASE_URL.
+		BaseURL: "https://api.openai.com/v1",
+	})
+	if err != nil {
+		return err
+	}
+	cmdStr, err := generateCommand(ctx, llm, prompt)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Print(cmdStr)
+	return err
+}
 
-	resp, err := client.CreateChatCompletion(
-		context.Background(),
-		openai.ChatCompletionRequest{
-			Model:    "gpt-6-luna",
-			Messages: dialogue,
+func generateCommand(ctx context.Context, llm model.LLM, prompt string) (string, error) {
+	req := &model.LLMRequest{
+		Config: &genai.GenerateContentConfig{
+			SystemInstruction: genai.NewContentFromText(SystemMsg, "system"),
 		},
-	)
-	if err != nil {
-		return err
+		Contents: genai.Text(prompt),
 	}
-
-	if len(resp.Choices) != 1 {
-		return fmt.Errorf("Expected 1 response, got %v", len(resp.Choices))
+	var response *model.LLMResponse
+	for resp, err := range llm.GenerateContent(ctx, req, false) {
+		if err != nil {
+			return "", err
+		}
+		if response != nil {
+			return "", errors.New("model returned more than one response")
+		}
+		response = resp
 	}
-	cmdStr, err := parseResponse(resp.Choices[0].Message.Content)
-	if err != nil {
-		return err
+	if response == nil {
+		return "", errors.New("model returned no response")
 	}
-
-	fmt.Printf("%v", cmdStr)
-
-	//	fmt.Fprintf(os.Stderr, "FULL RESPONSE: %v\n", resp.Choices[0].Message.Content)
-
-	return nil
+	if response.ErrorCode != "" {
+		return "", fmt.Errorf("model returned %s: %s", response.ErrorCode, response.ErrorMessage)
+	}
+	var text strings.Builder
+	if response.Content != nil {
+		for _, part := range response.Content.Parts {
+			if part != nil && !part.Thought {
+				text.WriteString(part.Text)
+			}
+		}
+	}
+	return parseResponse(text.String())
 }
 
 func parseResponse(resp string) (string, error) {
@@ -374,7 +395,10 @@ func parseResponse(resp string) (string, error) {
 			}
 		}
 
-		return sb.String(), nil
+		resp = sb.String()
+	}
+	if strings.TrimSpace(resp) == "" {
+		return "", errors.New("model returned no shell command")
 	}
 	return resp, nil
 }
