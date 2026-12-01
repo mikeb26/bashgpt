@@ -383,7 +383,6 @@ uname -a
 func generateCommand(ctx context.Context, llm model.LLM, prompt string) (string, error) {
 	systemMsg := systemMessage(ctx, "/etc/os-release")
 
-	fmt.Printf("SYSTEM PROMPT IS: %v\n", systemMsg)
 	req := &model.LLMRequest{
 		Config: &genai.GenerateContentConfig{
 			SystemInstruction: genai.NewContentFromText(systemMsg, "system"),
